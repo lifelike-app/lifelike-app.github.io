@@ -1,0 +1,15 @@
+{
+  "applinks": {
+    "details": [
+      {
+        "appIDs": ["7LY87TRZSM.com.lifelike.app"],
+        "components": [
+          { "/": "/l/*", "comment": "Listas compartidas: abren LifeLike directo" },
+          { "/": "/l", "comment": "Igual, sin la diagonal final" }
+        ],
+        "appID": "7LY87TRZSM.com.lifelike.app",
+        "paths": ["/l/*", "/l"]
+      }
+    ]
+  }
+}
