@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1A1A2E">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>LifeLike · Conectar</title>
+<link rel="icon" href="/logo.png">
+<!--
+  Página de consentimiento del conector de Claude (2026-12-13, Rafa).
+  Supabase Auth (servidor OAuth) manda aquí con ?authorization_id=…
+  1) Si no has entrado: botón de Google → /auth/v1/authorize (no pide llave)
+     → regresa aquí con #access_token=… (redirect permitido en Supabase:
+     exactamente https://lifelike-app.github.io/oauth/consent; por eso el id
+     se guarda en sessionStorage mientras vas a Google).
+  2) Con tu token: la Edge Function `consentimiento` (supabase/functions/
+     consentimiento) pregunta qué app pide permiso y manda tu sí o tu no.
+  Esta página NO lleva la llave anon (el repo es público).
+-->
+<style>
+  :root { --fondo: #1A1A2E; --indigo: #6B8CFF; --violeta: #9B6BFF; --cielo: #38CFFF; --tenue: rgba(255, 255, 255, .62); }
+  html, body { margin: 0; background: var(--fondo); color: #fff;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 460px; margin: 0 auto; padding: 40px 20px 64px; line-height: 1.5; }
+  header { display: flex; align-items: center; gap: 12px; margin-bottom: 24px; }
+  header img { height: 34px; }
+  h1 { font-size: 24px; margin: 0 0 12px; overflow-wrap: anywhere; }
+  p, li { color: rgba(255, 255, 255, .86); font-size: 16px; }
+  ul { padding-left: 20px; }
+  li { margin: 6px 0; }
+  .tenue { color: var(--tenue); font-size: 14px; overflow-wrap: anywhere; }
+  .botones { display: flex; flex-direction: column; gap: 12px; margin-top: 28px; }
+  button { font: inherit; font-size: 17px; font-weight: 600; border: 0; border-radius: 14px;
+    padding: 14px 18px; cursor: pointer; color: #fff; }
+  button.si { background: linear-gradient(135deg, var(--indigo), var(--violeta)); }
+  button.no { background: rgba(255, 255, 255, .1); }
+  button:disabled { opacity: .5; cursor: default; }
+  .error { color: #FF7FA3; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+<header><img src="/logo.png" alt=""><strong>LifeLike</strong></header>
+<section id="caja">
+  <p class="tenue" id="cargando"></p>
+</section>
+</main>
+<script>
+(() => {
+  const SUPA = 'https://bbhekdmbhlidmdicvgnq.supabase.co';
+  const FN = SUPA + '/functions/v1/consentimiento';
+  const AQUI = 'https://lifelike-app.github.io/oauth/consent';
+  const es = !/^en\b/i.test(navigator.language || 'es');
+  document.documentElement.lang = es ? 'es' : 'en';
+  const T = es ? {
+    cargando: 'Un momento…',
+    sinId: 'Esta página se abre sola cuando conectas LifeLike desde Claude. Vuelve a Claude e intenta otra vez.',
+    entrarTit: 'Entra a tu cuenta de LifeLike',
+    entrarTxt: 'Usa la misma cuenta de Google con la que prendiste «Conectar con Claude» en la app (Yo → Privacidad).',
+    entrar: 'Entrar con Google',
+    pideTit: (c) => `${c} quiere leer tu LifeLike`,
+    pideTxt: 'Va a poder leer el resumen que subiste desde la app, sólo las partes que elegiste:',
+    lista: ['Lo que sé de ti y tus gustos', 'El párrafo de tus rutas, Mis Lugares, tu historial y Analízame'],
+    nunca: 'Nunca tu ubicación exacta, la colonia de tu casa o tu trabajo, ni nada de salud. Lo apagas cuando quieras en la app.',
+    cuenta: (e) => `Cuenta: ${e}`,
+    si: 'Permitir',
+    no: 'No permitir',
+    vencio: 'Este permiso ya venció. Vuelve a Claude e intenta conectar otra vez.',
+    sinCuenta: 'Esa cuenta de Google no está en LifeLike. Primero prende «Conectar con Claude» en la app (Yo → Privacidad) con esa cuenta.',
+    falla: 'No se pudo. Intenta otra vez en un momento.',
+    listo: 'Listo, ya puedes volver a Claude.',
+    unaApp: 'Una app',
+  } : {
+    cargando: 'One moment…',
+    sinId: 'This page opens by itself when you connect LifeLike from Claude. Go back to Claude and try again.',
+    entrarTit: 'Sign in to LifeLike',
+    entrarTxt: 'Use the same Google account you used to turn on “Connect with Claude” in the app (You → Privacy).',
+    entrar: 'Sign in with Google',
+    pideTit: (c) => `${c} wants to read your LifeLike`,
+    pideTxt: 'It will be able to read the summary you uploaded from the app, only the parts you chose:',
+    lista: ['What I know about you and your tastes', 'The summary of your routes, My Places, your history and Analyze me'],
+    nunca: 'Never your exact location, your home or work neighborhood, or anything about health. Turn it off anytime in the app.',
+    cuenta: (e) => `Account: ${e}`,
+    si: 'Allow',
+    no: "Don't allow",
+    vencio: 'This request expired. Go back to Claude and try connecting again.',
+    sinCuenta: "That Google account isn't in LifeLike. First turn on “Connect with Claude” in the app (You → Privacy) with that account.",
+    falla: "Couldn't do it. Try again in a moment.",
+    listo: 'Done, you can go back to Claude.',
+    unaApp: 'An app',
+  };
+
+  const caja = document.getElementById('caja');
+  const el = (tag, txt, cls) => {
+    const e = document.createElement(tag);
+    if (txt != null) e.textContent = txt;
+    if (cls) e.className = cls;
+    return e;
+  };
+  const pintar = (...hijos) => caja.replaceChildren(...hijos);
+  const aviso = (txt) => pintar(el('p', txt, 'error'));
+  document.getElementById('cargando').textContent = T.cargando;
+
+  // 1) El id de la autorización: de la URL o, de vuelta de Google, guardado.
+  const q = new URLSearchParams(location.search);
+  let id = q.get('authorization_id');
+  if (id) sessionStorage.setItem('ll_auth_id', id);
+  else id = sessionStorage.getItem('ll_auth_id');
+
+  // 2) De vuelta de Google: el token viene en el fragmento (#access_token=…).
+  const h = new URLSearchParams(location.hash.slice(1));
+  if (h.get('access_token')) {
+    const vence = Date.now() + (Number(h.get('expires_in')) || 3600) * 1000;
+    sessionStorage.setItem('ll_tok', JSON.stringify({ t: h.get('access_token'), v: vence }));
+  }
+  const errGoogle = h.get('error_code') || h.get('error');
+  if (location.hash) history.replaceState(null, '', AQUI + (id ? '?authorization_id=' + encodeURIComponent(id) : ''));
+
+  if (!id) return pintar(el('p', T.sinId));
+  if (errGoogle) {
+    return aviso(/signup|not.?found|user/i.test(errGoogle) ? T.sinCuenta : T.falla);
+  }
+
+  const token = () => {
+    try {
+      const s = JSON.parse(sessionStorage.getItem('ll_tok') || 'null');
+      return s && s.v > Date.now() + 30000 ? s.t : null;
+    } catch { return null; }
+  };
+
+  const pedirEntrar = () => {
+    sessionStorage.removeItem('ll_tok');
+    const b = el('button', T.entrar, 'si');
+    b.onclick = () => {
+      b.disabled = true;
+      location.assign(SUPA + '/auth/v1/authorize?provider=google&redirect_to=' + encodeURIComponent(AQUI));
+    };
+    const d = el('div', null, 'botones');
+    d.append(b);
+    pintar(el('h1', T.entrarTit), el('p', T.entrarTxt), d);
+  };
+
+  const llamar = async (accion) => {
+    const r = await fetch(FN, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ accion, authorization_id: id, token: token() }),
+    });
+    let data = null;
+    try { data = await r.json(); } catch { /* sin cuerpo */ }
+    return { status: r.status, data };
+  };
+
+  const irA = (url) => {
+    sessionStorage.removeItem('ll_auth_id');
+    pintar(el('p', T.listo, 'tenue'));
+    location.replace(url);
+  };
+
+  const decidir = async (accion, botones) => {
+    botones.forEach((b) => { b.disabled = true; });
+    try {
+      const { status, data } = await llamar(accion);
+      if (status === 401 || status === 403) return pedirEntrar();
+      if (status === 404) return aviso(T.vencio);
+      if (data && data.redirect_url) return irA(data.redirect_url);
+      aviso(T.falla);
+    } catch {
+      aviso(T.falla);
+    }
+  };
+
+  (async () => {
+    if (!token()) return pedirEntrar();
+    let res;
+    try { res = await llamar('ver'); } catch { return aviso(T.falla); }
+    const { status, data } = res;
+    if (status === 401 || status === 403) return pedirEntrar();
+    if (status === 404 || status === 410) return aviso(T.vencio);
+    if (status !== 200 || !data) return aviso(T.falla);
+    // Ya habías dado permiso antes: Supabase contesta directo a dónde ir.
+    if (data.redirect_url && !data.authorization_id) return irA(data.redirect_url);
+
+    const cliente = (data.client && (data.client.name || data.client.client_name)) || T.unaApp;
+    const ul = el('ul');
+    T.lista.forEach((t) => ul.append(el('li', t)));
+    const si = el('button', T.si, 'si');
+    const no = el('button', T.no, 'no');
+    const botones = [si, no];
+    si.onclick = () => decidir('aprobar', botones);
+    no.onclick = () => decidir('negar', botones);
+    const d = el('div', null, 'botones');
+    d.append(si, no);
+    const hijos = [el('h1', T.pideTit(cliente)), el('p', T.pideTxt), ul, el('p', T.nunca, 'tenue')];
+    const correo = data.user && data.user.email;
+    if (correo) hijos.push(el('p', T.cuenta(correo), 'tenue'));
+    hijos.push(d);
+    pintar(...hijos);
+  })();
+})();
+</script>
+</body>
+</html>
