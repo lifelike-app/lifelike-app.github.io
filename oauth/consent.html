@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>LifeLike · Permitir acceso</title>
+<!--
+  Página de consentimiento del servidor OAuth de Supabase (2026-12-13).
+  Cuando Claude (u otra app) pide leer tu resumen de LifeLike con el conector
+  (supabase/functions/mcp), Supabase manda aquí:
+    https://lifelike-app.github.io/oauth/consent?authorization_id=<id>
+  (Site URL + Authorization Path). Entras con tu cuenta (la misma de
+  "Conectar con Claude" en la app), ves QUÉ app pide QUÉ, y apruebas o
+  rechazas; Supabase te regresa a la app con el código o con access_denied.
+
+  Lo que la app puede leer lo decide el teléfono (las partes que elegiste en
+  Yo → Privacidad); esta página sólo da o niega el permiso.
+-->
+<style>
+  :root {
+    --fondo: #1A1A2E;
+    --tarjeta: #22223A;
+    --indigo: #6B8CFF;
+    --violeta: #9B6BFF;
+    --coral: #FF5C87;
+    --texto: #FFFFFF;
+    --tenue: rgba(255, 255, 255, .62);
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    background: var(--fondo);
+    color: var(--texto);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, sans-serif;
+    -webkit-text-size-adjust: 100%;
+  }
+  main {
+    max-width: 520px;
+    margin: 0 auto;
+    min-height: 100vh; min-height: 100svh;
+    display: flex; flex-direction: column; justify-content: center;
+    padding: calc(24px + env(safe-area-inset-top)) 16px calc(28px + env(safe-area-inset-bottom));
+  }
+  .logo { display: block; height: 40px; margin: 4px auto 24px; }
+  h1 { font-size: 26px; line-height: 1.25; margin: 0 0 10px; text-align: center; }
+  h1 .app { color: var(--violeta); }
+  p { color: var(--tenue); font-size: 16px; line-height: 1.45; margin: 0 0 14px; text-align: center; }
+  .tarjeta { background: var(--tarjeta); border-radius: 18px; padding: 14px 16px; margin: 6px 0 18px; }
+  .tarjeta h2 { font-size: 15px; color: var(--indigo); margin: 0 0 8px; }
+  .tarjeta ul { margin: 0; padding-left: 20px; }
+  .tarjeta li { font-size: 15px; line-height: 1.45; margin: 4px 0; }
+  .tarjeta .nota { text-align: left; font-size: 14px; margin: 10px 0 0; }
+  .cuenta { font-size: 14px; }
+  .cuenta button { background: none; border: 0; color: var(--indigo); font: inherit; padding: 0; cursor: pointer; }
+  .botones { display: flex; flex-direction: column; gap: 10px; margin-top: 4px; }
+  .boton {
+    height: 54px; border-radius: 27px; border: 0; cursor: pointer;
+    font-size: 17px; font-weight: 700; color: #fff;
+    background: linear-gradient(90deg, var(--violeta), var(--indigo));
+  }
+  .boton.secundario { background: transparent; border: 1.5px solid rgba(255, 255, 255, .25); color: var(--tenue); }
+  .boton:disabled { opacity: .5; }
+  .error { color: var(--coral); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <img class="logo" src="../logo.png" alt="LifeLike">
+  <section id="cargando"><p id="cargando-texto">Cargando…</p></section>
+
+  <section id="entrar" hidden>
+    <h1 id="entrar-titulo">Entra con tu cuenta de LifeLike</h1>
+    <p id="entrar-texto">Usa la misma cuenta con la que prendiste «Conectar con Claude» en la app.</p>
+    <div class="botones"><button class="boton" id="btn-google">Entrar con Google</button></div>
+  </section>
+
+  <section id="pedir" hidden>
+    <h1><span class="app" id="app-nombre">Una app</span> <span id="pide">quiere leer tu LifeLike</span></h1>
+    <p class="cuenta"><span id="como">Como</span> <strong id="correo"></strong> · <button id="btn-otra" type="button">Cambiar de cuenta</button></p>
+    <div class="tarjeta">
+      <h2 id="podra">Podrá leer, sin cambiar nada:</h2>
+      <ul id="lista"></ul>
+      <p class="nota" id="nunca">Nunca: tu nombre, coordenadas, la colonia de tu casa o tu trabajo, tu ánimo, tus notas ni tus fotos. Esos datos no salen de tu teléfono.</p>
+      <p class="nota" id="regreso" hidden></p>
+    </div>
+    <div class="botones">
+      <button class="boton" id="btn-permitir">Permitir</button>
+      <button class="boton secundario" id="btn-rechazar">Rechazar</button>
+    </div>
+    <p class="nota" id="quitar" style="margin-top:16px">Puedes quitar el acceso cuando quieras: en la app, Yo → Privacidad → «Conectar con Claude» → «Desconectar y borrar».</p>
+  </section>
+
+  <section id="mensaje" hidden><p id="mensaje-texto"></p></section>
+</main>
+
+<script type="module">
+// La llave PÚBLICA (anon) de Supabase. Va en la app y está hecha para estar
+// a la vista: las reglas de la base (RLS) son las que protegen los datos.
+// ⚠️ Se deja vacía en el repo hasta que Rafa decida publicarla aquí.
+const SUPABASE_URL = 'https://bbhekdmbhlidmdicvgnq.supabase.co';
+const SUPABASE_ANON_KEY = '';
+
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+
+const es = (navigator.language || 'es').toLowerCase().startsWith('es');
+const T = es ? {
+  cargando: 'Cargando…',
+  entrarTitulo: 'Entra con tu cuenta de LifeLike',
+  entrarTexto: 'Usa la misma cuenta con la que prendiste «Conectar con Claude» en la app.',
+  google: 'Entrar con Google',
+  pide: 'quiere leer tu LifeLike',
+  unaApp: 'Una app',
+  como: 'Como',
+  otra: 'Cambiar de cuenta',
+  podra: 'Podrá leer, sin cambiar nada:',
+  partes: [
+    'Lo que LifeLike sabe de ti (generación, profesión, gustos) y cómo usas la app',
+    'Tus gustos: las gráficas de «Te voy conociendo»',
+    'El párrafo de tus rutas (sin la colonia de tu casa o tu trabajo)',
+    'Mis Lugares: lo que guardaste y si ya fuiste',
+    'Tu historial: lo que más haces en LifeLike',
+    'Tu último Analízame',
+  ],
+  sólo: 'Sólo las partes que elegiste en la app.',
+  correo: 'Tu correo',
+  nunca: 'Nunca: tu nombre, coordenadas, la colonia de tu casa o tu trabajo, tu ánimo, tus notas ni tus fotos. Esos datos no salen de tu teléfono.',
+  regreso: (h) => `Al terminar te regresa a ${h}.`,
+  permitir: 'Permitir',
+  rechazar: 'Rechazar',
+  quitar: 'Puedes quitar el acceso cuando quieras: en la app, Yo → Privacidad → «Conectar con Claude» → «Desconectar y borrar».',
+  sinId: 'Este enlace no trae ninguna solicitud de acceso. Vuelve a la app que te mandó aquí.',
+  sinLlave: 'Esta página todavía no está lista (falta configurarla).',
+  falla: 'No pude completar la solicitud. Vuelve a intentarlo desde la app que te mandó aquí.',
+  vencida: 'Esta solicitud ya no es válida (vence a los 10 minutos). Vuelve a intentarlo desde la app.',
+  regresando: 'Listo, regresando…',
+} : {
+  cargando: 'Loading…',
+  entrarTitulo: 'Sign in with your LifeLike account',
+  entrarTexto: 'Use the same account you used to turn on "Connect to Claude" in the app.',
+  google: 'Sign in with Google',
+  pide: 'wants to read your LifeLike',
+  unaApp: 'An app',
+  como: 'As',
+  otra: 'Switch account',
+  podra: 'It will be able to read, without changing anything:',
+  partes: [
+    'What LifeLike knows about you (generation, profession, tastes) and how you use the app',
+    'Your interests: the "Getting to know you" charts',
+    'The summary of your routes (without your home or work neighborhood)',
+    'My Places: what you saved and whether you went',
+    'Your history: what you do most in LifeLike',
+    'Your latest Analyze me',
+  ],
+  sólo: 'Only the parts you chose in the app.',
+  correo: 'Your email',
+  nunca: 'Never: your name, coordinates, your home or work neighborhood, your mood, notes or photos. That data never leaves your phone.',
+  regreso: (h) => `When you're done it takes you back to ${h}.`,
+  permitir: 'Allow',
+  rechazar: 'Deny',
+  quitar: 'You can remove access anytime: in the app, Yo → Privacy → "Connect to Claude" → "Disconnect and delete".',
+  sinId: "This link doesn't carry an access request. Go back to the app that sent you here.",
+  sinLlave: "This page isn't set up yet.",
+  falla: "I couldn't complete the request. Try again from the app that sent you here.",
+  vencida: 'This request is no longer valid (it expires after 10 minutes). Try again from the app.',
+  regresando: 'Done, taking you back…',
+};
+
+const $ = (id) => document.getElementById(id);
+document.documentElement.lang = es ? 'es' : 'en';
+$('cargando-texto').textContent = T.cargando;
+
+function ver(seccion) {
+  for (const s of ['cargando', 'entrar', 'pedir', 'mensaje']) $(s).hidden = s !== seccion;
+}
+function mensaje(txt, error = false) {
+  $('mensaje-texto').textContent = txt;
+  $('mensaje-texto').classList.toggle('error', error);
+  ver('mensaje');
+}
+
+const params = new URLSearchParams(location.search);
+const authorizationId = params.get('authorization_id');
+// A dónde volver tras entrar con Google: esta misma página con su solicitud.
+const aqui = `${location.origin}${location.pathname}?authorization_id=${encodeURIComponent(authorizationId || '')}`;
+
+async function main() {
+  if (!authorizationId) return mensaje(T.sinId, true);
+  if (!SUPABASE_ANON_KEY) return mensaje(T.sinLlave, true);
+
+  const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+    auth: { flowType: 'pkce', detectSessionInUrl: true, persistSession: true },
+  });
+
+  // Tras volver de Google trae ?code=…: supabase-js lo canjea solo; luego se
+  // limpia la dirección para no dejarlo a la vista.
+  const { data: { session } } = await supabase.auth.getSession();
+  if (params.has('code')) history.replaceState(null, '', aqui);
+
+  if (!session) {
+    $('entrar-titulo').textContent = T.entrarTitulo;
+    $('entrar-texto').textContent = T.entrarTexto;
+    $('btn-google').textContent = T.google;
+    $('btn-google').onclick = async () => {
+      $('btn-google').disabled = true;
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider: 'google',
+        options: { redirectTo: aqui },
+      });
+      if (error) { $('btn-google').disabled = false; mensaje(T.falla, true); }
+    };
+    return ver('entrar');
+  }
+
+  const { data, error } = await supabase.auth.oauth.getAuthorizationDetails(authorizationId);
+  if (error || !data) {
+    console.warn('getAuthorizationDetails', error);
+    return mensaje(T.vencida, true);
+  }
+  // Ya lo habías permitido antes: Supabase da directo a dónde regresar.
+  if (data.redirect_url && !data.authorization_id) {
+    mensaje(T.regresando);
+    return location.replace(data.redirect_url);
+  }
+
+  const nombreApp = (data.client && (data.client.name || data.client.client_name)) || T.unaApp;
+  $('app-nombre').textContent = nombreApp;
+  document.title = `LifeLike · ${nombreApp}`;
+  $('pide').textContent = T.pide;
+  $('como').textContent = T.como;
+  $('correo').textContent = session.user?.email || '';
+  $('btn-otra').textContent = T.otra;
+  $('btn-otra').onclick = async () => { await supabase.auth.signOut(); location.replace(aqui); };
+  $('podra').textContent = T.podra;
+  const ul = $('lista');
+  for (const p of T.partes) {
+    const li = document.createElement('li');
+    li.textContent = p;
+    ul.appendChild(li);
+  }
+  const scopes = String(data.scope || '').split(/\s+/);
+  if (scopes.includes('email')) {
+    const li = document.createElement('li');
+    li.textContent = T.correo;
+    ul.appendChild(li);
+  }
+  const soloNota = document.createElement('li');
+  soloNota.textContent = T.sólo;
+  soloNota.style.color = 'var(--tenue)';
+  ul.appendChild(soloNota);
+  $('nunca').textContent = T.nunca;
+  try {
+    const h = new URL(data.redirect_uri).host;
+    if (h) { $('regreso').textContent = T.regreso(h); $('regreso').hidden = false; }
+  } catch (_) { /* sin dirección de regreso legible */ }
+  $('quitar').textContent = T.quitar;
+  $('btn-permitir').textContent = T.permitir;
+  $('btn-rechazar').textContent = T.rechazar;
+
+  const decidir = async (permitir) => {
+    $('btn-permitir').disabled = true;
+    $('btn-rechazar').disabled = true;
+    const r = permitir
+      ? await supabase.auth.oauth.approveAuthorization(authorizationId)
+      : await supabase.auth.oauth.denyAuthorization(authorizationId);
+    if (r.error || !r.data?.redirect_url) {
+      console.warn('decidir', r.error);
+      return mensaje(T.falla, true);
+    }
+    mensaje(T.regresando);
+    location.replace(r.data.redirect_url);
+  };
+  $('btn-permitir').onclick = () => decidir(true);
+  $('btn-rechazar').onclick = () => decidir(false);
+  ver('pedir');
+}
+
+main().catch((e) => { console.error(e); mensaje(T.falla, true); });
+</script>
+</body>
+</html>
